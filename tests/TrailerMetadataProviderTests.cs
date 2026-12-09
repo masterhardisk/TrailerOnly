@@ -52,7 +52,7 @@ public sealed class TrailerMetadataProviderTests
         library.Setup(x => x.GetNewItemId(metadata.FullName, typeof(MediaBrowser.Controller.Entities.Trailer))).Returns(id);
         var movie = new Movie
         {
-            Path = metadata.FullName, IsPlaceHolder = true,
+            Path = metadata.FullName, IsPlaceHolder = true, IsVirtualItem = true,
             DateLastRefreshed = metadata.LastWriteTimeUtc.AddDays(1),
             ExtraIds = added ? [] : [id],
         };
@@ -68,5 +68,44 @@ public sealed class TrailerMetadataProviderTests
         var provider = new TrailerMetadataProvider(new Mock<ILibraryManager>(MockBehavior.Strict).Object,
             new Mock<IFileSystem>(MockBehavior.Strict).Object, new NamingOptions());
         Assert.False(provider.HasChanged(new Movie(), new Mock<IDirectoryService>(MockBehavior.Strict).Object));
+    }
+    [Fact]
+    public void ExistingNonVirtualTrailerOnlyMovieRequiresRefresh()
+    {
+        var movie = new Movie { IsPlaceHolder = true };
+        movie.ProviderIds[TrailerFolder.ProviderKey] = "1";
+        var provider = new TrailerMetadataProvider(new Mock<ILibraryManager>(MockBehavior.Strict).Object,
+            new Mock<IFileSystem>(MockBehavior.Strict).Object, new NamingOptions());
+        Assert.True(provider.HasChanged(movie, new Mock<IDirectoryService>(MockBehavior.Strict).Object));
+    }
+
+    [Fact]
+    public async Task ClassificationUpgradeIsSavedEvenWhenTrailerIdsHaveNotChanged()
+    {
+        var movie = new Movie { Path = "/movies/Film/trailer.mp4", IsPlaceHolder = true };
+        movie.ProviderIds[TrailerFolder.ProviderKey] = "1";
+        var library = new Mock<ILibraryManager>(MockBehavior.Strict);
+        var directory = new Mock<IDirectoryService>(MockBehavior.Strict);
+        directory.Setup(x => x.GetFileSystemEntries("/movies/Film"))
+            .Returns(Array.Empty<FileSystemMetadata>());
+        var provider = new TrailerMetadataProvider(library.Object,
+            new Mock<IFileSystem>(MockBehavior.Strict).Object, new NamingOptions());
+        var change = await provider.FetchAsync(movie, new MetadataRefreshOptions(directory.Object), CancellationToken.None);
+        Assert.True(movie.IsVirtualItem);
+        Assert.Equal(ItemUpdateType.MetadataImport, change);
+        Assert.Empty(movie.ExtraIds);
+        library.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task FullMovieWithRetainedProviderMarkerIsNeverMadeVirtual()
+    {
+        var movie = new Movie { Path = "/movies/Film/Film.mkv" };
+        movie.ProviderIds[TrailerFolder.ProviderKey] = "1";
+        var provider = new TrailerMetadataProvider(new Mock<ILibraryManager>(MockBehavior.Strict).Object,
+            new Mock<IFileSystem>(MockBehavior.Strict).Object, new NamingOptions());
+        Assert.Equal(ItemUpdateType.None, await provider.FetchAsync(movie,
+            new MetadataRefreshOptions(new Mock<IDirectoryService>(MockBehavior.Strict).Object), CancellationToken.None));
+        Assert.False(movie.IsVirtualItem);
     }
 }

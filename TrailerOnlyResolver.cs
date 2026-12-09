@@ -37,6 +37,7 @@ public sealed partial class TrailerOnlyResolver(ILibraryManager libraryManager, 
             ProductionYear = info.Year,
             Path = anchor,
             IsPlaceHolder = true,
+            IsVirtualItem = true,
             // Lookup uses the movie's name, including when its anchor lives in trailers/.
             // Owned trailers are refreshed by TrailerMetadataProvider rather than mixed-folder rules.
             IsInMixedFolder = true,

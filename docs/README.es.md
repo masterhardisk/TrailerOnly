@@ -18,6 +18,8 @@ Una vez publicada la primera versión:
 3. Instálalo desde el catálogo y reinicia Jellyfin.
 4. Escanea tu biblioteca de tipo **Películas**.
 
+Si actualizas desde la versión 0.1.0.1, reinicia Jellyfin y escanea la biblioteca: las fichas existentes pasarán a ser virtuales sin cambiar sus IDs ni tener que borrarlas y crearlas de nuevo.
+
 No requiere configuración adicional. Mantén activados tus proveedores habituales de metadatos e imágenes.
 
 También puedes descargar el ZIP desde [Releases](https://github.com/masterhardisk/TrailerOnly/releases/latest), detener Jellyfin y extraer su DLL en una subcarpeta `TrailerOnly_<versión>` del directorio de complementos. En la imagen oficial de Docker suele ser `/config/plugins/TrailerOnly_<versión>/`. Sustituye `<versión>` por la versión descargada, por ejemplo `TrailerOnly_0.1.0.12`. Después, inicia Jellyfin y escanea la biblioteca.
@@ -43,8 +45,8 @@ Para mejorar la identificación, utiliza título y año. También se admiten ide
 
 ## Funcionamiento y límites
 
-- Se crea una ficha normal de película marcada como provisional. Los tráileres se exponen mediante la API habitual de Jellyfin.
-- El botón para ver tráileres depende del cliente. El complemento no puede añadir botones a una aplicación que no los implemente.
+- Se crea una ficha de película marcada como virtual y provisional, excluida de **Recién añadidas** en Jellyfin. Los tráileres se exponen mediante la API habitual de Jellyfin.
+- Los clientes que excluyen elementos virtuales también ocultarán estas fichas en su catálogo normal. El botón para ver tráileres depende del cliente. El complemento no puede añadir botones a una aplicación que no los implemente.
 - Al llegar la película completa, el siguiente escaneo deja su gestión al detector normal de Jellyfin. Su ID puede cambiar y no se garantiza conservar favoritos o listas de la ficha provisional.
 - Las altas y bajas de tráileres se actualizan con los escaneos. Si tu almacenamiento no admite avisos de cambios, configura escaneos periódicos en Jellyfin.
 - Solo admite bibliotecas de Películas con una carpeta por título. No está pensado para bibliotecas mixtas, series ni tráileres sueltos en la raíz.

@@ -11,7 +11,8 @@ Downloaded a trailer with Trailarr, but the movie does not appear in Jellyfin un
 ## What it does
 
 - Recognizes local trailers next to a movie, or inside its `trailers/` subfolder.
-- Creates a standard Jellyfin **Movie** entry, marked as a placeholder because the full movie is unavailable.
+- Creates a standard Jellyfin **Movie** entry, marked as a virtual placeholder because the full movie is unavailable.
+- Keeps trailer-only entries out of Jellyfin's native **Recently Added** feed.
 - Uses Jellyfin's metadata and image providers for the title, synopsis and artwork.
 - Exposes local trailers through Jellyfin's normal trailer API.
 - Updates trailers during library scans. When the full film arrives, Jellyfin's normal movie scanner takes over.
@@ -34,6 +35,8 @@ After the first release has been published:
 3. Open **Catalog**, find **TrailerOnly** and install it.
 4. Restart Jellyfin.
 5. Run **Scan All Libraries**, or scan the relevant Movies library.
+
+If upgrading from version 0.1.0.1, restart Jellyfin and scan your Movies library. Existing trailer-only entries are reclassified as virtual without changing their IDs.
 
 No plugin configuration is needed. Keep your usual movie metadata and image providers enabled if you want automatic descriptions and artwork.
 
@@ -76,7 +79,7 @@ The IDs above are examples; replace them with the actual movie ID. You can also 
 
 ## Watching and updates
 
-Open the movie and choose its trailer action. The button's name and placement depend on your Jellyfin client. A client must support local movie trailers; the plugin cannot add a missing button to a client. The main movie remains a placeholder until the full film is available.
+Open the movie and choose its trailer action. The button's name and placement depend on your Jellyfin client. Clients that exclude virtual items will also exclude these entries from their normal catalog. A client must support local movie trailers; the plugin cannot add a missing button to a client. The main movie remains a placeholder until the full film is available.
 
 When a full movie file is added to the same folder, scan the library again. TrailerOnly leaves that folder to Jellyfin's normal scanner. The full movie entry can have a different item ID, so favorites, playlists and other per-item state are not guaranteed to transfer from the placeholder.
 
@@ -123,7 +126,7 @@ The optional integration smoke test starts a disposable Jellyfin server and crea
 python3 tests/smoke_test.py --server /path/to/jellyfin.dll --ffmpeg /path/to/ffmpeg --dotnet dotnet
 ```
 
-Use a Jellyfin 10.11.0 server distribution, including its dependencies, and a compatible Jellyfin FFmpeg. Build the plugin before running this test. It checks movie visibility, local trailer playback information, repeat scans, trailer additions/removals, full-movie arrival and persistence after a server restart. It does not test client UI or remote metadata services.
+Use a Jellyfin 10.11.0 server distribution, including its dependencies, and a compatible Jellyfin FFmpeg. Build the plugin before running this test. It checks movie visibility, local trailer playback information, repeat scans, trailer additions/removals, full-movie arrival and persistence after a server restart. Pass `--legacy-plugin /path/to/old/Jellyfin.Plugin.TrailerOnly.dll` to also verify an upgrade from 0.1.0.1, including removal from Recently Added without changing existing IDs. It does not test client UI or remote metadata services.
 
 ### Releases with GitHub Actions
 

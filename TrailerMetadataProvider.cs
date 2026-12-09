@@ -16,6 +16,8 @@ public sealed class TrailerMetadataProvider(ILibraryManager libraryManager, IFil
     {
         if (item is not Movie { IsPlaceHolder: true } movie
             || !item.ProviderIds.ContainsKey(TrailerFolder.ProviderKey)) return false;
+        // Upgrade entries created before virtual classification was introduced.
+        if (!movie.IsVirtualItem) return true;
         var directory = TrailerFolder.GetMovieDirectory(movie.Path);
         var paths = new TrailerFolder(fileSystem, namingOptions).FindTrailers(directory,
             directoryService.GetFileSystemEntries(directory), file => libraryManager.IgnoreFile(file, item));
@@ -31,11 +33,13 @@ public sealed class TrailerMetadataProvider(ILibraryManager libraryManager, IFil
         if (!item.IsPlaceHolder || !item.ProviderIds.ContainsKey(TrailerFolder.ProviderKey))
             return ItemUpdateType.None;
 
+        var classificationChange = item.IsVirtualItem ? ItemUpdateType.None : ItemUpdateType.MetadataImport;
+        item.IsVirtualItem = true;
         var directory = TrailerFolder.GetMovieDirectory(item.Path);
         var children = options.DirectoryService.GetFileSystemEntries(directory);
         var paths = new TrailerFolder(fileSystem, namingOptions).FindTrailers(directory, children,
             file => libraryManager.IgnoreFile(file, item));
-        if (paths.Count == 0) return ItemUpdateType.None; // Full movie arrival belongs to the normal scanner.
+        if (paths.Count == 0) return classificationChange; // Full movie arrival belongs to the normal scanner.
 
         // A directory owner lets Jellyfin apply its normal suffix and trailers/ discovery rules.
         var owner = new Folder { Id = item.Id, Path = directory, Name = item.Name };
@@ -49,7 +53,7 @@ public sealed class TrailerMetadataProvider(ILibraryManager libraryManager, IFil
                 cancellationToken).ConfigureAwait(false);
         }
         var ids = extras.Select(extra => extra.Id).ToArray();
-        if (item.ExtraIds.SequenceEqual(ids)) return ItemUpdateType.None;
+        if (item.ExtraIds.SequenceEqual(ids)) return classificationChange;
         foreach (var removed in item.ExtraIds.Except(ids))
         {
             var extra = libraryManager.GetItemById(removed);

@@ -33,7 +33,7 @@ class Server:
             '</NetworkConfiguration>')
         plugins = folder / 'data/plugins/TrailerOnly_0.1.0.0'
         plugins.mkdir(parents=True)
-        shutil.copy2(args.plugin, plugins)
+        shutil.copy2(args.legacy_plugin or args.plugin, plugins)
 
     def start(self):
         self.log = (self.folder / 'server.log').open('ab')
@@ -163,8 +163,26 @@ def run(args):
             assert len(items) == 4, items
             voltron, narnia = named(items, 'Voltron'), named(items, 'Narnia')
             assert voltron['IsPlaceHolder'] and narnia['IsPlaceHolder']
+            latest_path = f'/Items/Latest?userId={user_id}&IncludeItemTypes=Movie&GroupItems=false'
+            if args.legacy_plugin:
+                before = server.request(latest_path)
+                assert any(item['Id'] == voltron['Id'] for item in before), 'Legacy plugin must reproduce the bug'
+                server.stop()
+                shutil.copy2(args.plugin, folder / 'data/plugins/TrailerOnly_0.1.0.0/Jellyfin.Plugin.TrailerOnly.dll')
+                server.start()
+                items = server.scan()
+                assert named(items, 'Voltron')['Id'] == voltron['Id']
+                assert named(items, 'Narnia')['Id'] == narnia['Id']
+                print('PASS: upgrade preserves existing movie IDs')
+            latest = server.request(latest_path)
+            assert named(latest, 'Regular')
+            assert all(item['Id'] not in {voltron['Id'], narnia['Id']} for item in latest)
+            virtual = server.request('/Items?Recursive=true&IncludeItemTypes=Movie&LocationTypes=Virtual')['Items']
+            assert named(virtual, 'Voltron')['Id'] == voltron['Id']
+            assert named(virtual, 'Narnia')['Id'] == narnia['Id']
             visible = server.request('/Items?Recursive=true&IncludeItemTypes=Movie&ExcludeLocationTypes=Virtual')['Items']
-            assert named(visible, 'Voltron')['Id'] == voltron['Id']
+            assert [item['Name'] for item in visible] == ['Regular (2020)']
+            print('PASS: placeholders remain queryable and are excluded from native Recently Added')
             assert voltron['LocalTrailerCount'] == narnia['LocalTrailerCount'] == 2
             assert not named(items, 'Regular').get('IsPlaceHolder')
             identified = named(items, 'Identified')
@@ -196,6 +214,7 @@ def run(args):
             items = server.scan()
             assert named(items, 'Voltron')['Id'] == voltron['Id']
             assert named(items, 'Narnia')['LocalTrailerCount'] == 2
+            assert all(item['Id'] not in {voltron['Id'], narnia['Id']} for item in server.request(latest_path))
             print('PASS: movie and native trailers persist across a server restart')
 
             full = root / 'Voltron (2027)' / 'Voltron (2027).mp4'
@@ -205,6 +224,7 @@ def run(args):
             normal = named(items, 'Voltron')
             assert not normal.get('IsPlaceHolder') and normal['Path'] == str(full)
             assert normal['LocalTrailerCount'] == 2
+            assert named(server.request(latest_path), 'Voltron')['Id'] == normal['Id']
             assert (full.parent / 'Voltron (2027)-trailer.mp4').is_file()
             full.unlink()
             assert named(server.scan(), 'Voltron')['IsPlaceHolder']
@@ -226,10 +246,11 @@ if __name__ == '__main__':
     parser.add_argument('--server', required=True, type=Path)
     parser.add_argument('--ffmpeg', required=True, type=Path)
     parser.add_argument('--dotnet', default='dotnet')
+    parser.add_argument('--legacy-plugin', type=Path, help='Optional old DLL to verify upgrade of existing entries')
     parser.add_argument('--plugin', type=Path, default=Path(__file__).parents[1]
                         / 'bin/Release/net9.0/Jellyfin.Plugin.TrailerOnly.dll')
     args = parser.parse_args()
-    for path in [args.server, args.ffmpeg, args.plugin]:
+    for path in [args.server, args.ffmpeg, args.plugin] + ([args.legacy_plugin] if args.legacy_plugin else []):
         if not path.is_file():
             parser.error(f'File not found: {path}')
     run(args)
