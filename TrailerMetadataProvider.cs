@@ -1,0 +1,62 @@
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.IO;
+
+namespace Jellyfin.Plugin.TrailerOnly;
+
+/// <summary>Attaches native Trailer entries to the placeholder Movie; never writes media files.</summary>
+public sealed class TrailerMetadataProvider(ILibraryManager libraryManager, IFileSystem fileSystem,
+    Emby.Naming.Common.NamingOptions namingOptions) : ICustomMetadataProvider<Movie>, IHasItemChangeMonitor
+{
+    public string Name => "TrailerOnly";
+
+    public bool HasChanged(BaseItem item, IDirectoryService directoryService)
+    {
+        if (item is not Movie { IsPlaceHolder: true } movie
+            || !item.ProviderIds.ContainsKey(TrailerFolder.ProviderKey)) return false;
+        var directory = TrailerFolder.GetMovieDirectory(movie.Path);
+        var paths = new TrailerFolder(fileSystem, namingOptions).FindTrailers(directory,
+            directoryService.GetFileSystemEntries(directory), file => libraryManager.IgnoreFile(file, item));
+        var ids = paths.Select(path => libraryManager.GetNewItemId(path, typeof(Trailer))).ToHashSet();
+        return !ids.SetEquals(movie.ExtraIds)
+            || paths.Any(path => directoryService.GetFile(path) is not { } file
+                || file.LastWriteTimeUtc > movie.DateLastRefreshed);
+    }
+
+    public async Task<ItemUpdateType> FetchAsync(Movie item, MetadataRefreshOptions options,
+        CancellationToken cancellationToken)
+    {
+        if (!item.IsPlaceHolder || !item.ProviderIds.ContainsKey(TrailerFolder.ProviderKey))
+            return ItemUpdateType.None;
+
+        var directory = TrailerFolder.GetMovieDirectory(item.Path);
+        var children = options.DirectoryService.GetFileSystemEntries(directory);
+        var paths = new TrailerFolder(fileSystem, namingOptions).FindTrailers(directory, children,
+            file => libraryManager.IgnoreFile(file, item));
+        if (paths.Count == 0) return ItemUpdateType.None; // Full movie arrival belongs to the normal scanner.
+
+        // A directory owner lets Jellyfin apply its normal suffix and trailers/ discovery rules.
+        var owner = new Folder { Id = item.Id, Path = directory, Name = item.Name };
+        var extras = libraryManager.FindExtras(owner, children, options.DirectoryService)
+            .Where(extra => paths.Contains(extra.Path, StringComparer.Ordinal))
+            .OrderBy(extra => extra.Path, StringComparer.Ordinal).ToArray();
+        foreach (var extra in extras)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await extra.RefreshMetadata(new MetadataRefreshOptions(options) { ForceSave = true },
+                cancellationToken).ConfigureAwait(false);
+        }
+        var ids = extras.Select(extra => extra.Id).ToArray();
+        if (item.ExtraIds.SequenceEqual(ids)) return ItemUpdateType.None;
+        foreach (var removed in item.ExtraIds.Except(ids))
+        {
+            var extra = libraryManager.GetItemById(removed);
+            if (extra?.OwnerId == item.Id)
+                libraryManager.DeleteItem(extra, new DeleteOptions { DeleteFileLocation = false });
+        }
+        item.ExtraIds = ids;
+        return ItemUpdateType.MetadataImport;
+    }
+}

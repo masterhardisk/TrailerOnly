@@ -1,0 +1,72 @@
+name: Build, test and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: traileronly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 9.0.x
+      - name: Unit tests
+        run: dotnet test tests/TrailerOnly.Tests.csproj --configuration Release
+      - name: Packaging tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Set version
+        id: version
+        shell: bash
+        run: |
+          echo "value=0.1.$((GITHUB_RUN_NUMBER / 65535)).$((GITHUB_RUN_NUMBER % 65535))" >> "$GITHUB_OUTPUT"
+      - name: Build plugin
+        env:
+          PLUGIN_VERSION: ${{ steps.version.outputs.value }}
+        run: dotnet build Jellyfin.Plugin.TrailerOnly.csproj --configuration Release -p:Version="$PLUGIN_VERSION"
+      - name: Package plugin and repository manifest
+        env:
+          PLUGIN_VERSION: ${{ steps.version.outputs.value }}
+        run: python3 scripts/package.py --version "$PLUGIN_VERSION" --repository "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: TrailerOnly
+          path: artifacts/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: TrailerOnly
+          path: artifacts
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PLUGIN_VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          tag="v$PLUGIN_VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" artifacts/* --clobber
+          else
+            gh release create "$tag" artifacts/* --target "$GITHUB_SHA" --title "TrailerOnly $PLUGIN_VERSION" --generate-notes --latest
+          fi

@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Exercise TrailerOnly in a disposable Jellyfin 10.11.0 server, never an existing server."""
+import argparse
+import json
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class Server:
+    def __init__(self, args, folder):
+        self.args, self.folder, self.token = args, folder, None
+        self.process, self.log = None, None
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            self.port = sock.getsockname()[1]
+        config = folder / 'config'
+        config.mkdir()
+        (config / 'network.xml').write_text(
+            '<NetworkConfiguration>'
+            f'<InternalHttpPort>{self.port}</InternalHttpPort>'
+            f'<PublicHttpPort>{self.port}</PublicHttpPort>'
+            '<EnableIPv6>false</EnableIPv6><EnableRemoteAccess>false</EnableRemoteAccess>'
+            '<AutoDiscovery>false</AutoDiscovery>'
+            '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses>'
+            '</NetworkConfiguration>')
+        plugins = folder / 'data/plugins/TrailerOnly_0.1.0.0'
+        plugins.mkdir(parents=True)
+        shutil.copy2(args.plugin, plugins)
+
+    def start(self):
+        self.log = (self.folder / 'server.log').open('ab')
+        self.process = subprocess.Popen([
+            self.args.dotnet, str(self.args.server), '--nowebclient', '--nonetchange',
+            '--datadir', str(self.folder / 'data'), '--configdir', str(self.folder / 'config'),
+            '--cachedir', str(self.folder / 'cache'), '--logdir', str(self.folder / 'logs'),
+            '--ffmpeg', str(self.args.ffmpeg)], stdout=self.log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise AssertionError('Temporary Jellyfin exited. Check the supplied server/FFmpeg versions.')
+            try:
+                info = self.request('/System/Info/Public')
+                if 'Version' not in info:  # The startup-only endpoint uses a different response format.
+                    time.sleep(0.1)
+                    continue
+                assert info['Version'] == '10.11.0', 'Use Jellyfin 10.11.0 for this smoke test'
+                return
+            except (OSError, urllib.error.HTTPError):
+                time.sleep(0.1)  # Bounded readiness polling, not a synchronization delay.
+        raise AssertionError('Temporary server startup timed out')
+
+    def stop(self):
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=10)
+        if self.log is not None:
+            self.log.close()
+
+    def request(self, path, body=None, method=None):
+        headers = {'Authorization': 'MediaBrowser Client="TrailerOnly smoke", Device="Local", '
+                   'DeviceId="traileronly-smoke", Version="0.1"'}
+        if self.token:
+            headers['X-Emby-Token'] = self.token
+        if body is not None:
+            headers['Content-Type'] = 'application/json'
+        request = urllib.request.Request(f'http://127.0.0.1:{self.port}' + path,
+                                         data=None if body is None else json.dumps(body).encode(),
+                                         headers=headers, method=method)
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read()
+            return json.loads(data) if data else None
+
+    def scan(self):
+        def task():
+            return next(t for t in self.request('/ScheduledTasks') if t['Key'] == 'RefreshLibrary')
+
+        deadline = time.monotonic() + 90
+        before = task()
+        while before['State'] != 'Idle':
+            if time.monotonic() >= deadline:
+                raise AssertionError('Previous library scan timed out')
+            time.sleep(0.1)
+            before = task()
+        previous = before.get('LastExecutionResult')
+        self.request('/Library/Refresh', {}, 'POST')
+        while time.monotonic() < deadline:
+            scan = task()
+            result = scan.get('LastExecutionResult')
+            # Refresh is queued asynchronously: Idle alone may describe the previous run.
+            if scan['State'] == 'Idle' and result and result != previous:
+                assert result['Status'] == 'Completed', result
+                return self.movies()
+            time.sleep(0.1)
+        raise AssertionError('Library scan timed out')
+
+    def movies(self):
+        return self.request('/Items?Recursive=true&IncludeItemTypes=Movie'
+                            '&Fields=Path,ProviderIds,LocalTrailerCount')['Items']
+
+
+def named(items, title):
+    matches = [item for item in items if item['Name'].split(' (')[0] == title]
+    assert len(matches) == 1, (title, items)
+    return matches[0]
+
+
+def run(args):
+    with tempfile.TemporaryDirectory(prefix='traileronly-smoke-') as temporary:
+        folder = Path(temporary)
+        server = Server(args, folder)
+        try:
+            server.start()
+            password = secrets.token_urlsafe(24)
+            server.request('/Startup/User')
+            server.request('/Startup/User', {'Name': 'traileronly-test', 'Password': password})
+            server.request('/Startup/Complete', {}, 'POST')
+            auth = server.request('/Users/AuthenticateByName', {'Username': 'traileronly-test', 'Pw': password})
+            server.token, user_id = auth['AccessToken'], auth['User']['Id']
+            assert any(p['Name'] == 'TrailerOnly' and p['Status'] == 'Active'
+                       for p in server.request('/Plugins')), 'TrailerOnly did not load'
+            sample = folder / 'sample.mp4'
+            subprocess.run([str(args.ffmpeg), '-hide_banner', '-loglevel', 'error', '-y',
+                            '-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=1', '-c:v', 'libx264',
+                            str(sample)], check=True)
+            media = sample.read_bytes()
+            root = folder / 'movies'
+            root.mkdir()
+            layouts = {
+                'Voltron (2027)': ['Voltron (2027)-trailer.mp4', 'Voltron (2027) 2-trailer.mp4'],
+                'Narnia (2027)': ['trailers/Official.mp4', 'trailers/Teaser.mp4'],
+                'Regular (2020)': ['Regular (2020).mp4'],
+                'Identified (2027) [tmdbid-12345]': ['trailer.mp4'],
+                'Ignored (2027)': ['trailer.mp4'],
+                'Empty (2028)': [],
+            }
+            for title, files in layouts.items():
+                directory = root / title
+                directory.mkdir()
+                for name in files:
+                    dest = directory / name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(media)
+            (root / 'Ignored (2027)' / '.ignore').write_text('')
+            options = {'EnableRealtimeMonitor': False, 'SaveLocalMetadata': False,
+                       'EnableInternetProviders': False,
+                       'TypeOptions': [{'Type': kind, 'MetadataFetchers': [], 'ImageFetchers': []}
+                                       for kind in ['Movie', 'Trailer']]}
+            server.request('/Library/VirtualFolders?name=Smoke&collectionType=movies&paths='
+                           + urllib.parse.quote(str(root)) + '&refreshLibrary=false', {'LibraryOptions': options})
+            items = server.scan()
+            assert len(items) == 4, items
+            voltron, narnia = named(items, 'Voltron'), named(items, 'Narnia')
+            assert voltron['IsPlaceHolder'] and narnia['IsPlaceHolder']
+            visible = server.request('/Items?Recursive=true&IncludeItemTypes=Movie&ExcludeLocationTypes=Virtual')['Items']
+            assert named(visible, 'Voltron')['Id'] == voltron['Id']
+            assert voltron['LocalTrailerCount'] == narnia['LocalTrailerCount'] == 2
+            assert not named(items, 'Regular').get('IsPlaceHolder')
+            identified = named(items, 'Identified')
+            assert identified['ProviderIds']['Tmdb'] == '12345'
+            assert identified['ProductionYear'] == 2027
+            trailers = server.request(f'/Items/{narnia["Id"]}/LocalTrailers?userId={user_id}')
+            assert len(trailers) == 2
+            playback = server.request(f'/Items/{trailers[0]["Id"]}/PlaybackInfo?userId={user_id}')
+            assert playback['MediaSources'][0]['MediaStreams']
+            stream = urllib.request.Request(
+                f'http://127.0.0.1:{server.port}/Videos/{trailers[0]["Id"]}/stream?static=true',
+                headers={'X-Emby-Token': server.token})
+            with urllib.request.urlopen(stream, timeout=30) as response:
+                assert response.read() == media, 'Native trailer stream must return the test video'
+            assert named(server.scan(), 'Voltron')['Id'] == voltron['Id']
+            print('PASS: movie queries, folder IDs, ignored/empty folders, trailer API and video stream')
+
+            extra = root / 'Voltron (2027)' / 'AAA-trailer.mp4'
+            extra.write_bytes(media)
+            items = server.scan()
+            assert named(items, 'Voltron')['Id'] == voltron['Id']
+            assert named(items, 'Voltron')['LocalTrailerCount'] == 3
+            extra.unlink()
+            assert named(server.scan(), 'Voltron')['LocalTrailerCount'] == 2
+            print('PASS: repeated scans and trailer additions/removals preserve the entry')
+
+            server.stop()
+            server.start()
+            items = server.scan()
+            assert named(items, 'Voltron')['Id'] == voltron['Id']
+            assert named(items, 'Narnia')['LocalTrailerCount'] == 2
+            print('PASS: movie and native trailers persist across a server restart')
+
+            full = root / 'Voltron (2027)' / 'Voltron (2027).mp4'
+            full.write_bytes(media)
+            items = server.scan()
+            assert len(items) == 4
+            normal = named(items, 'Voltron')
+            assert not normal.get('IsPlaceHolder') and normal['Path'] == str(full)
+            assert normal['LocalTrailerCount'] == 2
+            assert (full.parent / 'Voltron (2027)-trailer.mp4').is_file()
+            full.unlink()
+            assert named(server.scan(), 'Voltron')['IsPlaceHolder']
+            print('PASS: full movie takes over without duplicates; removing it restores the placeholder')
+
+            for trailer in (root / 'Narnia (2027)' / 'trailers').glob('*.mp4'):
+                trailer.unlink()
+            assert len(server.scan()) == 3
+            print('PASS: removing the final trailer removes the movie entry')
+        except Exception:
+            shutil.copy2(folder / 'server.log', Path(tempfile.gettempdir()) / 'traileronly-smoke-failure.log')
+            raise
+        finally:
+            server.stop()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--server', required=True, type=Path)
+    parser.add_argument('--ffmpeg', required=True, type=Path)
+    parser.add_argument('--dotnet', default='dotnet')
+    parser.add_argument('--plugin', type=Path, default=Path(__file__).parents[1]
+                        / 'bin/Release/net9.0/Jellyfin.Plugin.TrailerOnly.dll')
+    args = parser.parse_args()
+    for path in [args.server, args.ffmpeg, args.plugin]:
+        if not path.is_file():
+            parser.error(f'File not found: {path}')
+    run(args)
