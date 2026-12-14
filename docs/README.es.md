@@ -20,6 +20,8 @@ Una vez publicada la primera versión:
 
 Si actualizas desde la versión 0.1.0.1, reinicia Jellyfin y escanea la biblioteca: las fichas existentes pasarán a ser virtuales sin cambiar sus IDs ni tener que borrarlas y crearlas de nuevo.
 
+Si una ficha existente se queda sin tráileres locales tras reemplazar sus metadatos, actualiza el complemento, reinicia y escanea la biblioteca de Películas. TrailerOnly recupera las fichas aunque hayan perdido su marca interna, conserva el ID de la película y reconstruye los tráileres reproducibles.
+
 No requiere configuración adicional. Mantén activados tus proveedores habituales de metadatos e imágenes.
 
 También puedes descargar el ZIP desde [Releases](https://github.com/masterhardisk/TrailerOnly/releases/latest), detener Jellyfin y extraer su DLL en una subcarpeta `TrailerOnly_<versión>` del directorio de complementos. En la imagen oficial de Docker suele ser `/config/plugins/TrailerOnly_<versión>/`. Sustituye `<versión>` por la versión descargada, por ejemplo `TrailerOnly_0.1.0.12`. Después, inicia Jellyfin y escanea la biblioteca.

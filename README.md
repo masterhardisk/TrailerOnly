@@ -38,6 +38,8 @@ After the first release has been published:
 
 If upgrading from version 0.1.0.1, restart Jellyfin and scan your Movies library. Existing trailer-only entries are reclassified as virtual without changing their IDs.
 
+If an existing placeholder has no local trailers after a metadata replacement, restart with the updated plugin and scan the Movies library. TrailerOnly recovers trailer anchors even when their custom provider marker was lost, preserving the movie ID and rebuilding its native trailer entries.
+
 No plugin configuration is needed. Keep your usual movie metadata and image providers enabled if you want automatic descriptions and artwork.
 
 ### Manual installation

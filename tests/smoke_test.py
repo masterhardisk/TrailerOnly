@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 import shutil
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -110,6 +111,42 @@ class Server:
                             '&Fields=Path,ProviderIds,LocalTrailerCount')['Items']
 
 
+def check_native_hls(server, user_id, trailer):
+    info = server.request(f'/Items/{trailer["Id"]}/PlaybackInfo?userId={user_id}')
+    source_id = info['MediaSources'][0]['Id']
+    negotiated = server.request(f'/Items/{trailer["Id"]}/PlaybackInfo', {
+        'UserId': user_id, 'MediaSourceId': source_id, 'SubtitleStreamIndex': -1,
+        'EnableDirectPlay': False, 'EnableDirectStream': True, 'EnableTranscoding': True,
+        'AllowVideoStreamCopy': True, 'AllowAudioStreamCopy': False, 'MaxAudioChannels': 2,
+        'MaxStreamingBitrate': 30000000,
+        'DeviceProfile': {
+            'Name': 'FinityStream AVPlayer', 'MaxStreamingBitrate': 30000000,
+            'DirectPlayProfiles': [], 'SubtitleProfiles': [],
+            'TranscodingProfiles': [{
+                'Type': 'Video', 'Context': 'Streaming', 'Protocol': 'hls',
+                'Container': 'mp4', 'VideoCodec': 'h264', 'AudioCodec': 'aac',
+                'EnableSubtitlesInManifest': False,
+            }],
+        },
+    })
+    path = negotiated['MediaSources'][0]['TranscodingUrl']
+    assert path.startswith('/') and not path.startswith('//')
+    assert urllib.parse.urlsplit(path).path.endswith('.m3u8')
+    url = f'http://127.0.0.1:{server.port}' + path
+    headers = {'X-Emby-Token': server.token}
+    for _ in range(2):
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
+            playlist = response.read().decode()
+        assert playlist.startswith('#EXTM3U')
+        resource = next(line for line in playlist.splitlines() if line and not line.startswith('#'))
+        url = urllib.parse.urljoin(url, resource)
+        if '#EXTINF:' in playlist:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
+                assert response.read(), 'HLS video segment must contain media'
+            return
+    raise AssertionError('No media playlist returned for the recovered trailer')
+
+
 def named(items, title):
     matches = [item for item in items if item['Name'].split(' (')[0] == title]
     assert len(matches) == 1, (title, items)
@@ -199,6 +236,40 @@ def run(args):
                 assert response.read() == media, 'Native trailer stream must return the test video'
             assert named(server.scan(), 'Voltron')['Id'] == voltron['Id']
             print('PASS: movie queries, folder IDs, ignored/empty folders, trailer API and video stream')
+
+            # Reproduce a legacy placeholder whose custom provider marker was
+            # lost during metadata replacement. Modify only this disposable DB,
+            # with its server stopped, never a user's library.
+            server.stop()
+            database = next((folder / 'data').rglob('jellyfin.db'))
+            with sqlite3.connect(database) as connection:
+                for movie in [voltron, narnia]:
+                    connection.execute(
+                        'DELETE FROM BaseItemProviders WHERE ProviderId = ? AND ItemId IN '
+                        "(SELECT Id FROM BaseItems WHERE replace(lower(Id), '-', '') = ?)",
+                        ('TrailerOnly', movie['Id'].replace('-', '').lower()))
+                    changed = connection.execute(
+                        "UPDATE BaseItems SET IsVirtualItem = 0, ExtraIds = NULL "
+                        "WHERE replace(lower(Id), '-', '') = ?",
+                        (movie['Id'].replace('-', '').lower(),)).rowcount
+                    assert changed == 1
+            server.start()
+            broken = named(server.movies(), 'Voltron')
+            assert broken['LocalTrailerCount'] == 0
+            assert 'TrailerOnly' not in broken['ProviderIds']
+            items = server.scan()
+            for previous, name in [(voltron, 'Voltron'), (narnia, 'Narnia')]:
+                repaired = named(items, name)
+                assert repaired['Id'] == previous['Id']
+                assert repaired['LocalTrailerCount'] == 2
+                trailers = server.request(f'/Items/{repaired["Id"]}/LocalTrailers?userId={user_id}')
+                assert len(trailers) == 2
+                assert all(t['Id'] != repaired['Id'] for t in trailers)
+                playback = server.request(f'/Items/{trailers[0]["Id"]}/PlaybackInfo?userId={user_id}')
+                assert playback['MediaSources'][0]['MediaStreams']
+                check_native_hls(server, user_id, trailers[0])
+            assert all(item['Id'] not in {voltron['Id'], narnia['Id']} for item in server.request(latest_path))
+            print('PASS: scan repairs markerless placeholders; native trailer IDs negotiate HLS and return video segments')
 
             extra = root / 'Voltron (2027)' / 'AAA-trailer.mp4'
             extra.write_bytes(media)

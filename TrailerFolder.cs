@@ -10,10 +10,19 @@ public sealed class TrailerFolder(IFileSystem fileSystem, NamingOptions namingOp
 {
     public const string ProviderKey = "TrailerOnly";
 
+    public bool IsTrailerPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        var parent = Path.GetDirectoryName(path);
+        return (string.Equals(Path.GetFileName(parent), "trailers", StringComparison.OrdinalIgnoreCase)
+                && VideoResolver.IsVideoFile(path, namingOptions))
+            || VideoResolver.ResolveFile(path, namingOptions, parent)?.ExtraType == ExtraType.Trailer;
+    }
+
     public static string GetMovieDirectory(string trailerPath)
     {
         var parent = Path.GetDirectoryName(trailerPath)!;
-        return Path.GetFileName(parent).Equals("trailers", StringComparison.OrdinalIgnoreCase)
+        return string.Equals(Path.GetFileName(parent), "trailers", StringComparison.OrdinalIgnoreCase)
             ? Path.GetDirectoryName(parent)!
             : parent;
     }

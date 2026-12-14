@@ -62,6 +62,72 @@ public sealed class TrailerMetadataProviderTests
         Assert.Equal(expected, provider.HasChanged(movie, directory.Object));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MonitorRecoversTrailerAnchorAfterProviderIdsAreReplaced(bool isVirtual)
+    {
+        var movie = new Movie
+        {
+            Path = "/movies/Voltron ()/Voltron (2027) 2-trailer.mkv",
+            IsPlaceHolder = true, IsVirtualItem = isVirtual,
+        };
+        movie.ProviderIds["Tmdb"] = "953295";
+        var directory = new Mock<IDirectoryService>(MockBehavior.Strict);
+        var file = new FileSystemMetadata
+        {
+            Name = "Voltron (2027) 2-trailer.mkv", FullName = movie.Path, Length = 1024,
+            Exists = true,
+        };
+        directory.Setup(x => x.GetFileSystemEntries("/movies/Voltron ()")).Returns([file]);
+        var library = new Mock<ILibraryManager>(MockBehavior.Strict);
+        library.Setup(x => x.IgnoreFile(file, movie)).Returns(false);
+        var provider = new TrailerMetadataProvider(library.Object,
+            new Mock<IFileSystem>(MockBehavior.Strict).Object, new NamingOptions());
+        Assert.True(provider.HasChanged(movie, directory.Object));
+    }
+
+    [Fact]
+    public async Task RefreshRepairsMissingMarkerAndVirtualClassification()
+    {
+        var movie = new Movie { Path = "/movies/Film/Film-trailer.mkv", IsPlaceHolder = true };
+        movie.ProviderIds["Tmdb"] = "123";
+        var file = new FileSystemMetadata { Name = "Film-trailer.mkv", FullName = movie.Path, Length = 1024 };
+        var directory = new Mock<IDirectoryService>(MockBehavior.Strict);
+        directory.Setup(x => x.GetFileSystemEntries("/movies/Film")).Returns([file]);
+        var library = new Mock<ILibraryManager>(MockBehavior.Strict);
+        library.Setup(x => x.IgnoreFile(file, movie)).Returns(false);
+        library.Setup(x => x.FindExtras(It.Is<MediaBrowser.Controller.Entities.BaseItem>(owner =>
+            owner.Id == movie.Id && owner.Path == "/movies/Film"),
+            It.IsAny<IReadOnlyList<FileSystemMetadata>>(), directory.Object))
+            .Returns(Array.Empty<MediaBrowser.Controller.Entities.Video>());
+        var provider = new TrailerMetadataProvider(library.Object,
+            new Mock<IFileSystem>(MockBehavior.Strict).Object, new NamingOptions());
+        var change = await provider.FetchAsync(movie, new MetadataRefreshOptions(directory.Object), CancellationToken.None);
+        Assert.Equal(ItemUpdateType.MetadataImport, change);
+        Assert.True(movie.IsVirtualItem);
+        Assert.Equal("1", movie.ProviderIds[TrailerFolder.ProviderKey]);
+        Assert.Equal("123", movie.ProviderIds["Tmdb"]);
+        library.VerifyAll();
+    }
+
+    [Fact]
+    public async Task MarkerlessTrailerAnchorDoesNotTakeOverAFolderWithAFullMovie()
+    {
+        var movie = new Movie { Path = "/movies/Film/Film-trailer.mkv", IsPlaceHolder = true };
+        var fullMovie = new FileSystemMetadata { Name = "Film.mkv", FullName = "/movies/Film/Film.mkv", Length = 1024 };
+        var directory = new Mock<IDirectoryService>(MockBehavior.Strict);
+        directory.Setup(x => x.GetFileSystemEntries("/movies/Film")).Returns([fullMovie]);
+        var library = new Mock<ILibraryManager>(MockBehavior.Strict);
+        var provider = new TrailerMetadataProvider(library.Object,
+            new Mock<IFileSystem>(MockBehavior.Strict).Object, new NamingOptions());
+        Assert.Equal(ItemUpdateType.None, await provider.FetchAsync(movie,
+            new MetadataRefreshOptions(directory.Object), CancellationToken.None));
+        Assert.False(movie.IsVirtualItem);
+        Assert.False(movie.ProviderIds.ContainsKey(TrailerFolder.ProviderKey));
+        library.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public void MonitorIgnoresOrdinaryMovies()
     {

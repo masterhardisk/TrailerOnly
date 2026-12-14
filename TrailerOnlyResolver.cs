@@ -28,7 +28,7 @@ public sealed partial class TrailerOnlyResolver(ILibraryManager libraryManager, 
         // Keep the existing anchor when another trailer is added. No artificial media file is created.
         var anchor = candidates.FirstOrDefault(path => libraryManager.GetItemById(
             libraryManager.GetNewItemId(path, typeof(Movie))) is Movie movie
-            && movie.ProviderIds.ContainsKey(TrailerFolder.ProviderKey)) ?? candidates[0];
+            && movie.IsPlaceHolder) ?? candidates[0];
         var folderName = Path.GetFileName(args.Path);
         var info = libraryManager.ParseName(ProviderIdPattern().Replace(folderName, "").Trim());
         var result = new Movie
