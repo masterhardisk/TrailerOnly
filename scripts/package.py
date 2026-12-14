@@ -11,7 +11,7 @@ import zipfile
 PLUGIN_ID = "fd10e9b9-7490-4b13-bb4b-cd7612cb9457"
 
 
-def package(dll, output, version, repository):
+def package(dll, output, version, repository, jellyfin12_dll=None):
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", version) or any(int(v) > 65535 for v in version.split(".")):
         raise ValueError("Version must have four components between 0 and 65535")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
@@ -38,6 +38,20 @@ def package(dll, output, version, repository):
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }],
     }
+    if jellyfin12_dll is not None:
+        modern_dll = Path(jellyfin12_dll)
+        if modern_dll.name != "Jellyfin.Plugin.TrailerOnly.dll" or not modern_dll.is_file():
+            raise ValueError("Build the Jellyfin 12.4 assembly first")
+        modern_archive = output / f"TrailerOnly_{version}_Jellyfin12.zip"
+        with zipfile.ZipFile(modern_archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.write(modern_dll, modern_dll.name)
+        modern = dict(entry["versions"][0])
+        modern.update(targetAbi="12.4.0.0",
+                      sourceUrl=f"https://github.com/{repository}/releases/download/v{version}/{modern_archive.name}",
+                      checksum=hashlib.md5(modern_archive.read_bytes()).hexdigest())
+        # Equal-version candidates keep this order in Jellyfin's compatible-version selection.
+        # A 12.4 server gets its native API build; 10.11 filters that candidate out.
+        entry["versions"].insert(0, modern)
     manifest = output / "manifest.json"
     manifest.write_text(json.dumps([entry], indent=2) + "\n", encoding="utf-8")
     return archive, manifest
@@ -49,6 +63,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", default="artifacts")
     parser.add_argument("--version", required=True)
     parser.add_argument("--repository", default="masterhardisk/TrailerOnly")
+    parser.add_argument("--jellyfin12-dll", help="Optional native Jellyfin 12.4 DLL to include in the repository")
     args = parser.parse_args()
-    for path in package(args.dll, args.output, args.version, args.repository):
+    for path in package(args.dll, args.output, args.version, args.repository, args.jellyfin12_dll):
         print(path)

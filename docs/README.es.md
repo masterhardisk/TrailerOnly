@@ -2,7 +2,7 @@
 
 Complemento ligero para Jellyfin que crea fichas de películas cuyas carpetas contienen **únicamente tráileres locales**.
 
-Si Trailarr descarga un tráiler pero Jellyfin no muestra la película hasta que llega el archivo completo, TrailerOnly permite mostrar su ficha, metadatos y tráileres antes de ese momento. Funciona con Jellyfin **10.11.x** y no necesita otro contenedor ni vídeos ficticios.
+Si Trailarr descarga un tráiler pero Jellyfin no muestra la película hasta que llega el archivo completo, TrailerOnly permite mostrar su ficha, metadatos y tráileres antes de ese momento. Incluye compilaciones nativas para Jellyfin **10.11.x y 12.4.x** y no necesita otro contenedor ni vídeos ficticios.
 
 ## Instalación
 
@@ -65,3 +65,5 @@ Para desinstalar, elimina el complemento, reinicia y vuelve a escanear. Los trá
 Consulta el [README en inglés](../README.md) para diagnóstico, compilación, pruebas y detalles del flujo de publicación. Código disponible bajo [GPL v3 o posterior](../LICENSE).
 
 Las respuestas nativas de **Recién añadidas** se filtran para excluir películas provisionales, archivos de tráiler y series sin episodios reproducibles, aunque falten las marcas de clasificación. Las fichas y la reproducción de sus tráileres permanecen disponibles.
+
+Jellyfin elige automáticamente la compilación adecuada desde el manifiesto. En instalaciones manuales, el ZIP terminado en `_Jellyfin12` corresponde a Jellyfin 12.4 (.NET 10); el otro es para 10.11 (.NET 9). Jellyfin 12.4 eliminó la API antigua `ExtraIds`: después de actualizar desde una versión anterior, reinicia y escanea Películas para reconstruir los tráileres asociados.

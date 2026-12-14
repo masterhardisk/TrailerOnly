@@ -22,9 +22,13 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: |
+            9.0.x
+            10.0.x
       - name: Unit tests
         run: dotnet test tests/TrailerOnly.Tests.csproj --configuration Release
+      - name: Jellyfin 12.4 unit tests
+        run: dotnet test tests/TrailerOnly.Tests.csproj --configuration Release -p:JellyfinVersion=12.4.0
       - name: Packaging tests
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: Set version
@@ -36,10 +40,14 @@ jobs:
         env:
           PLUGIN_VERSION: ${{ steps.version.outputs.value }}
         run: dotnet build Jellyfin.Plugin.TrailerOnly.csproj --configuration Release -p:Version="$PLUGIN_VERSION"
+      - name: Build native Jellyfin 12.4 plugin
+        env:
+          PLUGIN_VERSION: ${{ steps.version.outputs.value }}
+        run: dotnet build Jellyfin.Plugin.TrailerOnly.csproj --configuration Release -p:Version="$PLUGIN_VERSION" -p:JellyfinVersion=12.4.0
       - name: Package plugin and repository manifest
         env:
           PLUGIN_VERSION: ${{ steps.version.outputs.value }}
-        run: python3 scripts/package.py --version "$PLUGIN_VERSION" --repository "$GITHUB_REPOSITORY"
+        run: python3 scripts/package.py --version "$PLUGIN_VERSION" --repository "$GITHUB_REPOSITORY" --jellyfin12-dll bin/Release/net10.0/Jellyfin.Plugin.TrailerOnly.dll
       - uses: actions/upload-artifact@v6
         with:
           name: TrailerOnly

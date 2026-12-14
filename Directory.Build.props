@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <JellyfinVersion Condition="'$(JellyfinVersion)' == ''">10.11.0</JellyfinVersion>
+    <TrailerOnlyFramework>net9.0</TrailerOnlyFramework>
+    <TrailerOnlyFramework Condition="'$(JellyfinVersion)' == '12.4.0'">net10.0</TrailerOnlyFramework>
+    <DefineConstants Condition="'$(JellyfinVersion)' == '12.4.0'">$(DefineConstants);JELLYFIN_12</DefineConstants>
+  </PropertyGroup>
+</Project>

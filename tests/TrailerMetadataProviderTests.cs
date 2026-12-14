@@ -54,9 +54,14 @@ public sealed class TrailerMetadataProviderTests
         {
             Path = metadata.FullName, IsPlaceHolder = true, IsVirtualItem = true,
             DateLastRefreshed = metadata.LastWriteTimeUtc.AddDays(1),
-            ExtraIds = added ? [] : [id],
         };
         movie.ProviderIds[TrailerFolder.ProviderKey] = "1";
+#if JELLYFIN_12
+        library.Setup(x => x.GetItemList(It.Is<MediaBrowser.Controller.Entities.InternalItemsQuery>(query =>
+            query.OwnerIds.Contains(movie.Id)))).Returns(added ? [] : [new MediaBrowser.Controller.Entities.Trailer { Id = id }]);
+#else
+        movie.ExtraIds = added ? [] : [id];
+#endif
         var provider = new TrailerMetadataProvider(library.Object,
             new Mock<IFileSystem>(MockBehavior.Strict).Object, new NamingOptions());
         Assert.Equal(expected, provider.HasChanged(movie, directory.Object));
@@ -101,6 +106,9 @@ public sealed class TrailerMetadataProviderTests
             owner.Id == movie.Id && owner.Path == "/movies/Film"),
             It.IsAny<IReadOnlyList<FileSystemMetadata>>(), directory.Object))
             .Returns(Array.Empty<MediaBrowser.Controller.Entities.Video>());
+#if JELLYFIN_12
+        library.Setup(x => x.GetItemList(It.IsAny<MediaBrowser.Controller.Entities.InternalItemsQuery>())).Returns([]);
+#endif
         var provider = new TrailerMetadataProvider(library.Object,
             new Mock<IFileSystem>(MockBehavior.Strict).Object, new NamingOptions());
         var change = await provider.FetchAsync(movie, new MetadataRefreshOptions(directory.Object), CancellationToken.None);
@@ -159,7 +167,9 @@ public sealed class TrailerMetadataProviderTests
         var change = await provider.FetchAsync(movie, new MetadataRefreshOptions(directory.Object), CancellationToken.None);
         Assert.True(movie.IsVirtualItem);
         Assert.Equal(ItemUpdateType.MetadataImport, change);
+#if !JELLYFIN_12
         Assert.Empty(movie.ExtraIds);
+#endif
         library.VerifyNoOtherCalls();
     }
 

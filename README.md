@@ -4,7 +4,7 @@ A small Jellyfin plugin that creates movie entries for folders containing **only
 
 Downloaded a trailer with Trailarr, but the movie does not appear in Jellyfin until the full film arrives? TrailerOnly makes that folder appear in your Movies library, with its local trailers and metadata from your enabled Jellyfin providers.
 
-**Jellyfin 10.11.x · .NET 9 · No extra Docker container · No dummy video files**
+**Jellyfin 10.11.x / 12.4.x · Native API builds · No extra Docker container · No dummy video files**
 
 [Descargar / Download](https://github.com/masterhardisk/TrailerOnly/releases/latest) · [Español](docs/README.es.md) · [Report an issue](https://github.com/masterhardisk/TrailerOnly/issues)
 
@@ -39,6 +39,8 @@ After the first release has been published:
 If upgrading from version 0.1.0.1, restart Jellyfin and scan your Movies library. Existing trailer-only entries are reclassified as virtual without changing their IDs.
 
 If an existing placeholder has no local trailers after a metadata replacement, restart with the updated plugin and scan the Movies library. TrailerOnly recovers trailer anchors even when their custom provider marker was lost, preserving the movie ID and rebuilding its native trailer entries.
+
+Jellyfin 12.4 removed the old `ExtraIds` API. Updating from an earlier TrailerOnly build requires a restart and a Movies library scan to register the owned trailers correctly.
 
 No plugin configuration is needed. Keep your usual movie metadata and image providers enabled if you want automatic descriptions and artwork.
 
@@ -91,7 +93,7 @@ Plugin updates are delivered through Jellyfin's plugin repository. Restart Jelly
 
 ## Scope and limitations
 
-- Targets Jellyfin **10.11.x** (`targetAbi: 10.11.0.0`). Other versions are not supported by this build.
+- Ships separate native API builds for Jellyfin **10.11.x** (.NET 9) and **12.4.x** (.NET 10). Jellyfin selects the compatible archive automatically from the repository manifest. For manual installation, the ZIP with `_Jellyfin12` is for 12.4; the other ZIP is for 10.11. Other API versions are not verified.
 - Creates entries only in Movies libraries with one folder per film. Mixed-content libraries, loose trailers at the library root, and arbitrary nested movie layouts are outside its scope. The Recently Added filter also handles existing TV series; it does not create series or episode entries.
 - A folder containing a normal movie video, a `.disc` stub, or an unrecognized subdirectory is left to Jellyfin. Recognized extras folders and `extrafanart` / `extrathumbs` are allowed.
 - Normal metadata downloads require an enabled provider, a matching movie record and network access. A future movie may have incomplete provider data.
@@ -111,13 +113,15 @@ When reporting a problem, include Jellyfin and plugin versions, the client, an e
 
 ## Build and contribute
 
-Install the .NET 9 SDK, then run:
+Install the .NET 9 and .NET 10 SDKs, then run:
 
 ```sh
 dotnet test tests/TrailerOnly.Tests.csproj --configuration Release
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 dotnet build Jellyfin.Plugin.TrailerOnly.csproj --configuration Release
-python3 scripts/package.py --version 0.1.0.0
+dotnet test tests/TrailerOnly.Tests.csproj --configuration Release -p:JellyfinVersion=12.4.0
+dotnet build Jellyfin.Plugin.TrailerOnly.csproj --configuration Release -p:JellyfinVersion=12.4.0
+python3 scripts/package.py --version 0.1.0.0 --jellyfin12-dll bin/Release/net10.0/Jellyfin.Plugin.TrailerOnly.dll
 ```
 
 The assembly is in `bin/Release/net9.0/`. Packaging writes an install ZIP and `manifest.json` to `artifacts/`.
@@ -128,7 +132,7 @@ The optional integration smoke test starts a disposable Jellyfin server and crea
 python3 tests/smoke_test.py --server /path/to/jellyfin.dll --ffmpeg /path/to/ffmpeg --dotnet dotnet
 ```
 
-Use a Jellyfin 10.11.0 server distribution, including its dependencies, and a compatible Jellyfin FFmpeg. Build the plugin before running this test. It checks movie visibility, local trailer playback information, repeat scans, trailer additions/removals, full-movie arrival and persistence after a server restart. Pass `--legacy-plugin /path/to/old/Jellyfin.Plugin.TrailerOnly.dll` to also verify an upgrade from 0.1.0.1, including removal from Recently Added without changing existing IDs. It does not test client UI or remote metadata services.
+Use a Jellyfin 10.11.0 or 12.4.0 server distribution, including its dependencies, and a compatible Jellyfin FFmpeg. For 12.4, add `--server-version 12.4.0 --plugin bin/Release/net10.0/Jellyfin.Plugin.TrailerOnly.dll` and use the .NET 10 host. Build the plugin before running this test. It checks movie visibility, local trailer playback information, repeat scans, trailer additions/removals, full-movie arrival and persistence after a server restart. Pass `--legacy-plugin /path/to/old/Jellyfin.Plugin.TrailerOnly.dll` to also verify an upgrade from 0.1.0.1, including removal from Recently Added without changing existing IDs. It does not test client UI or remote metadata services.
 
 ### Releases with GitHub Actions
 

@@ -52,7 +52,7 @@ class Server:
                 if 'Version' not in info:  # The startup-only endpoint uses a different response format.
                     time.sleep(0.1)
                     continue
-                assert info['Version'] == '10.11.0', 'Use Jellyfin 10.11.0 for this smoke test'
+                assert info['Version'] == self.args.server_version, 'Use the requested Jellyfin version for this smoke test'
                 return
             except (OSError, urllib.error.HTTPError):
                 time.sleep(0.1)  # Bounded readiness polling, not a synchronization delay.
@@ -73,7 +73,7 @@ class Server:
         headers = {'Authorization': 'MediaBrowser Client="TrailerOnly smoke", Device="Local", '
                    'DeviceId="traileronly-smoke", Version="0.1"'}
         if self.token:
-            headers['X-Emby-Token'] = self.token
+            headers['Authorization'] += f', Token="{self.token}"'
         if body is not None:
             headers['Content-Type'] = 'application/json'
         request = urllib.request.Request(f'http://127.0.0.1:{self.port}' + path,
@@ -133,7 +133,7 @@ def check_native_hls(server, user_id, trailer):
     assert path.startswith('/') and not path.startswith('//')
     assert urllib.parse.urlsplit(path).path.endswith('.m3u8')
     url = f'http://127.0.0.1:{server.port}' + path
-    headers = {'X-Emby-Token': server.token}
+    headers = {'Authorization': f'MediaBrowser Token="{server.token}"'}
     for _ in range(2):
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
             playlist = response.read().decode()
@@ -231,7 +231,7 @@ def run(args):
             assert playback['MediaSources'][0]['MediaStreams']
             stream = urllib.request.Request(
                 f'http://127.0.0.1:{server.port}/Videos/{trailers[0]["Id"]}/stream?static=true',
-                headers={'X-Emby-Token': server.token})
+                headers={'Authorization': f'MediaBrowser Token="{server.token}"'})
             with urllib.request.urlopen(stream, timeout=30) as response:
                 assert response.read() == media, 'Native trailer stream must return the test video'
             assert named(server.scan(), 'Voltron')['Id'] == voltron['Id']
@@ -248,10 +248,17 @@ def run(args):
                         'DELETE FROM BaseItemProviders WHERE ProviderId = ? AND ItemId IN '
                         "(SELECT Id FROM BaseItems WHERE replace(lower(Id), '-', '') = ?)",
                         ('TrailerOnly', movie['Id'].replace('-', '').lower()))
-                    changed = connection.execute(
-                        "UPDATE BaseItems SET IsVirtualItem = 0, ExtraIds = NULL "
-                        "WHERE replace(lower(Id), '-', '') = ?",
-                        (movie['Id'].replace('-', '').lower(),)).rowcount
+                    movie_id = movie['Id'].replace('-', '').lower()
+                    if args.server_version == '10.11.0':
+                        changed = connection.execute(
+                            "UPDATE BaseItems SET IsVirtualItem = 0, ExtraIds = NULL "
+                            "WHERE replace(lower(Id), '-', '') = ?", (movie_id,)).rowcount
+                    else:
+                        # Jellyfin 12 stores ownership on the extra, not in an ExtraIds column.
+                        connection.execute("UPDATE BaseItems SET OwnerId = NULL "
+                            "WHERE replace(lower(OwnerId), '-', '') = ?", (movie_id,))
+                        changed = connection.execute("UPDATE BaseItems SET IsVirtualItem = 0 "
+                            "WHERE replace(lower(Id), '-', '') = ?", (movie_id,)).rowcount
                     assert changed == 1
             server.start()
             broken = named(server.movies(), 'Voltron')
@@ -345,6 +352,7 @@ def run(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--server', required=True, type=Path)
+    parser.add_argument('--server-version', default='10.11.0', choices=['10.11.0', '12.4.0'])
     parser.add_argument('--ffmpeg', required=True, type=Path)
     parser.add_argument('--dotnet', default='dotnet')
     parser.add_argument('--legacy-plugin', type=Path, help='Optional old DLL to verify upgrade of existing entries')

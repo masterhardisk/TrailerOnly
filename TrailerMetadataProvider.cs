@@ -21,7 +21,7 @@ public sealed class TrailerMetadataProvider(ILibraryManager libraryManager, IFil
         var paths = new TrailerFolder(fileSystem, namingOptions).FindTrailers(directory,
             directoryService.GetFileSystemEntries(directory), file => libraryManager.IgnoreFile(file, item));
         var ids = paths.Select(path => libraryManager.GetNewItemId(path, typeof(Trailer))).ToHashSet();
-        return !ids.SetEquals(movie.ExtraIds)
+        return !ids.SetEquals(TrailerAssociations.Read(movie, libraryManager))
             || paths.Any(path => directoryService.GetFile(path) is not { } file
                 || file.LastWriteTimeUtc > movie.DateLastRefreshed);
     }
@@ -49,6 +49,7 @@ public sealed class TrailerMetadataProvider(ILibraryManager libraryManager, IFil
         item.ProviderIds[TrailerFolder.ProviderKey] = "1";
         if (paths.Count == 0) return classificationChange; // Full movie arrival belongs to the normal scanner.
 
+        var previousIds = TrailerAssociations.Read(item, libraryManager);
         // A directory owner lets Jellyfin apply its normal suffix and trailers/ discovery rules.
         var owner = new Folder { Id = item.Id, Path = directory, Name = item.Name };
         var extras = libraryManager.FindExtras(owner, children, options.DirectoryService)
@@ -57,18 +58,21 @@ public sealed class TrailerMetadataProvider(ILibraryManager libraryManager, IFil
         foreach (var extra in extras)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // Newer Jellyfin versions resolve extras without assigning their owner.
+            extra.OwnerId = item.Id;
+            extra.ParentId = Guid.Empty;
             await extra.RefreshMetadata(new MetadataRefreshOptions(options) { ForceSave = true },
                 cancellationToken).ConfigureAwait(false);
         }
         var ids = extras.Select(extra => extra.Id).ToArray();
-        if (item.ExtraIds.SequenceEqual(ids)) return classificationChange;
-        foreach (var removed in item.ExtraIds.Except(ids))
+        if (previousIds.SequenceEqual(ids)) return classificationChange;
+        foreach (var removed in previousIds.Except(ids))
         {
             var extra = libraryManager.GetItemById(removed);
             if (extra?.OwnerId == item.Id)
                 libraryManager.DeleteItem(extra, new DeleteOptions { DeleteFileLocation = false });
         }
-        item.ExtraIds = ids;
+        TrailerAssociations.Save(item, ids);
         return ItemUpdateType.MetadataImport;
     }
 }
