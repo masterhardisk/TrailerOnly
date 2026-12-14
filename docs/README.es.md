@@ -51,7 +51,7 @@ Para mejorar la identificación, utiliza título y año. También se admiten ide
 - Los clientes que excluyen elementos virtuales también ocultarán estas fichas en su catálogo normal. El botón para ver tráileres depende del cliente. El complemento no puede añadir botones a una aplicación que no los implemente.
 - Al llegar la película completa, el siguiente escaneo deja su gestión al detector normal de Jellyfin. Su ID puede cambiar y no se garantiza conservar favoritos o listas de la ficha provisional.
 - Las altas y bajas de tráileres se actualizan con los escaneos. Si tu almacenamiento no admite avisos de cambios, configura escaneos periódicos en Jellyfin.
-- Solo admite bibliotecas de Películas con una carpeta por título. No está pensado para bibliotecas mixtas, series ni tráileres sueltos en la raíz.
+- Crea fichas únicamente en bibliotecas de Películas con una carpeta por título. No está pensado para bibliotecas mixtas ni tráileres sueltos en la raíz. El filtro de Recién añadidas también excluye series existentes sin episodios reproducibles; no crea series ni episodios.
 - Una película completa, un archivo `.disc` o una subcarpeta desconocida impiden crear la ficha provisional. Las carpetas reconocidas de extras están permitidas.
 - Los proveedores de Jellyfin necesitan acceso a Internet y una coincidencia válida para descargar metadatos e imágenes. El complemento no importa `movie.nfo` ni el `poster.jpg` genérico para estas fichas provisionales; puedes usar los proveedores remotos o el editor de Jellyfin.
 - Internamente, la ficha utiliza un tráiler existente como referencia. No se crean vídeos falsos ni archivos `.disc`, ni se mueven o renombran tus archivos. Si eliminas ese tráiler de referencia, el ID puede cambiar.
@@ -63,3 +63,5 @@ GitHub Actions publica automáticamente el ZIP y el manifiesto con cada cambio s
 Para desinstalar, elimina el complemento, reinicia y vuelve a escanear. Los tráileres permanecen en disco. No utilices **Eliminar contenido multimedia** para desinstalarlo: esa orden de Jellyfin elimina archivos.
 
 Consulta el [README en inglés](../README.md) para diagnóstico, compilación, pruebas y detalles del flujo de publicación. Código disponible bajo [GPL v3 o posterior](../LICENSE).
+
+Las respuestas nativas de **Recién añadidas** se filtran para excluir películas provisionales, archivos de tráiler y series sin episodios reproducibles, aunque falten las marcas de clasificación. Las fichas y la reproducción de sus tráileres permanecen disponibles.

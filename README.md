@@ -12,7 +12,7 @@ Downloaded a trailer with Trailarr, but the movie does not appear in Jellyfin un
 
 - Recognizes local trailers next to a movie, or inside its `trailers/` subfolder.
 - Creates a standard Jellyfin **Movie** entry, marked as a virtual placeholder because the full movie is unavailable.
-- Keeps trailer-only entries out of Jellyfin's native **Recently Added** feed.
+- Filters Jellyfin's native **Recently Added** responses to exclude trailer-only movies and series without playable episodes, even if placeholder classification is missing.
 - Uses Jellyfin's metadata and image providers for the title, synopsis and artwork.
 - Exposes local trailers through Jellyfin's normal trailer API.
 - Updates trailers during library scans. When the full film arrives, Jellyfin's normal movie scanner takes over.
@@ -81,7 +81,7 @@ The IDs above are examples; replace them with the actual movie ID. You can also 
 
 ## Watching and updates
 
-Open the movie and choose its trailer action. The button's name and placement depend on your Jellyfin client. Clients that exclude virtual items will also exclude these entries from their normal catalog. A client must support local movie trailers; the plugin cannot add a missing button to a client. The main movie remains a placeholder until the full film is available.
+Open the movie and choose its trailer action. The button's name and placement depend on your Jellyfin client. Clients that exclude virtual items will also exclude these entries from their normal catalog. The Recently Added filter does not hide these entries from detail or local-trailer requests. A client must support local movie trailers; the plugin cannot add a missing button to a client. The main movie remains a placeholder until the full film is available.
 
 When a full movie file is added to the same folder, scan the library again. TrailerOnly leaves that folder to Jellyfin's normal scanner. The full movie entry can have a different item ID, so favorites, playlists and other per-item state are not guaranteed to transfer from the placeholder.
 
@@ -92,7 +92,7 @@ Plugin updates are delivered through Jellyfin's plugin repository. Restart Jelly
 ## Scope and limitations
 
 - Targets Jellyfin **10.11.x** (`targetAbi: 10.11.0.0`). Other versions are not supported by this build.
-- Supports Movies libraries with one folder per film. TV, mixed-content libraries, loose trailers at the library root, and arbitrary nested movie layouts are outside its scope.
+- Creates entries only in Movies libraries with one folder per film. Mixed-content libraries, loose trailers at the library root, and arbitrary nested movie layouts are outside its scope. The Recently Added filter also handles existing TV series; it does not create series or episode entries.
 - A folder containing a normal movie video, a `.disc` stub, or an unrecognized subdirectory is left to Jellyfin. Recognized extras folders and `extrafanart` / `extrathumbs` are allowed.
 - Normal metadata downloads require an enabled provider, a matching movie record and network access. A future movie may have incomplete provider data.
 - TrailerOnly uses an existing trailer file as the placeholder's internal path. It creates no `.disc`, dummy video or sidecar file, and does not rename or move media. Adding another trailer keeps the existing anchor; deleting that anchor can change the movie ID.

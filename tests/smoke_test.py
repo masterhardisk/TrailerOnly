@@ -257,6 +257,12 @@ def run(args):
             broken = named(server.movies(), 'Voltron')
             assert broken['LocalTrailerCount'] == 0
             assert 'TrailerOnly' not in broken['ProviderIds']
+            for latest_route in [latest_path,
+                    f'/Users/{user_id}/Items/Latest?IncludeItemTypes=Movie&GroupItems=false']:
+                before_repair = server.request(latest_route)
+                assert all(item['Id'] not in {voltron['Id'], narnia['Id']} for item in before_repair)
+                assert named(before_repair, 'Regular')
+            print('PASS: native latest routes exclude unclassified trailer anchors before a repair scan')
             items = server.scan()
             for previous, name in [(voltron, 'Voltron'), (narnia, 'Narnia')]:
                 repaired = named(items, name)
@@ -279,6 +285,30 @@ def run(args):
             extra.unlink()
             assert named(server.scan(), 'Voltron')['LocalTrailerCount'] == 2
             print('PASS: repeated scans and trailer additions/removals preserve the entry')
+
+            tv_root = folder / 'shows'
+            show = tv_root / 'Harry Potter'
+            (show / 'trailers').mkdir(parents=True)
+            (show / 'trailers' / 'Official.mp4').write_bytes(media)
+            tv_options = dict(options)
+            tv_options['TypeOptions'] = [{'Type': kind, 'MetadataFetchers': [], 'ImageFetchers': []}
+                                        for kind in ['Series', 'Season', 'Episode']]
+            server.request('/Library/VirtualFolders?name=TV&collectionType=tvshows&paths='
+                           + urllib.parse.quote(str(tv_root)) + '&refreshLibrary=false', {'LibraryOptions': tv_options})
+            server.scan()
+            series = server.request('/Items?Recursive=true&IncludeItemTypes=Series')['Items']
+            harry = named(series, 'Harry Potter')
+            series_latest = f'/Items/Latest?userId={user_id}&IncludeItemTypes=Series&GroupItems=false'
+            assert all(item['Id'] != harry['Id'] for item in server.request(series_latest))
+            episode = show / 'Season 1' / 'Harry Potter S01E01.mp4'
+            episode.parent.mkdir()
+            episode.write_bytes(media)
+            server.scan()
+            assert named(server.request(series_latest), 'Harry Potter')['Id'] == harry['Id']
+            episode.unlink()
+            server.scan()
+            assert all(item['Id'] != harry['Id'] for item in server.request(series_latest))
+            print('PASS: trailer-only series stay out of Latest; real episodes restore visibility; removing them hides it again')
 
             server.stop()
             server.start()
